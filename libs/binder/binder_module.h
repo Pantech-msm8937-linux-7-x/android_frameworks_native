@@ -92,6 +92,13 @@ struct binder_frozen_status_info {
 #define BR_ONEWAY_SPAM_SUSPECT _IO('r', 19)
 #endif // BR_ONEWAY_SPAM_SUSPECT
 
+#ifndef BR_TRANSACTION_PENDING_FROZEN
+// Kernels from 6.7 on answer a oneway transaction to a frozen process with
+// this instead of BR_TRANSACTION_COMPLETE: the transaction is queued for when
+// the process thaws.
+#define BR_TRANSACTION_PENDING_FROZEN _IO('r', 20)
+#endif // BR_TRANSACTION_PENDING_FROZEN
+
 #ifndef BINDER_ENABLE_ONEWAY_SPAM_DETECTION
 /*
  * Temporary definitions for oneway spam detection support. For the final version
