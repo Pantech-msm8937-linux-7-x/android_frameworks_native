@@ -314,11 +314,7 @@ SkiaGLRenderEngine::SkiaGLRenderEngine(const RenderEngineCreationArgs& args, EGL
     sk_sp<const GrGLInterface> glInterface(GrGLCreateNativeInterface());
     LOG_ALWAYS_FATAL_IF(!glInterface.get());
 
-    GrContextOptions options;
-    options.fDisableDriverCorrectnessWorkarounds = true;
-    options.fDisableDistanceFieldPaths = true;
-    options.fReducedShaderVariations = true;
-    options.fPersistentCache = &mSkSLCacheMonitor;
+    GrContextOptions options = getGrContextOptions();
     mGrContext = GrDirectContext::MakeGL(glInterface, options);
     if (supportsProtectedContent()) {
         useProtectedContext(true);
@@ -331,6 +327,38 @@ SkiaGLRenderEngine::SkiaGLRenderEngine(const RenderEngineCreationArgs& args, EGL
         mBlurFilter = new BlurFilter();
     }
     mCapture = std::make_unique<SkiaCapture>();
+}
+
+SkiaGLRenderEngine::SkiaGLRenderEngine(const RenderEngineCreationArgs& args)
+      : SkiaRenderEngine(args.renderEngineType),
+        mEGLDisplay(EGL_NO_DISPLAY),
+        mEGLContext(EGL_NO_CONTEXT),
+        mPlaceholderSurface(EGL_NO_SURFACE),
+        mProtectedEGLContext(EGL_NO_CONTEXT),
+        mProtectedPlaceholderSurface(EGL_NO_SURFACE),
+        mDefaultPixelFormat(static_cast<PixelFormat>(args.pixelFormat)),
+        mUseColorManagement(args.useColorManagement) {
+    if (args.supportsBackgroundBlur) {
+        ALOGD("Background Blurs Enabled");
+        mBlurFilter = new BlurFilter();
+    }
+    mCapture = std::make_unique<SkiaCapture>();
+}
+
+GrContextOptions SkiaGLRenderEngine::getGrContextOptions() {
+    GrContextOptions options;
+    options.fDisableDriverCorrectnessWorkarounds = true;
+    options.fDisableDistanceFieldPaths = true;
+    options.fReducedShaderVariations = true;
+    options.fPersistentCache = &mSkSLCacheMonitor;
+    return options;
+}
+
+void SkiaGLRenderEngine::initGrContexts(sk_sp<GrDirectContext> context,
+                                        sk_sp<GrDirectContext> protectedContext) {
+    LOG_ALWAYS_FATAL_IF(!context, "Failed to create the Skia context");
+    mGrContext = std::move(context);
+    mProtectedGrContext = std::move(protectedContext);
 }
 
 SkiaGLRenderEngine::~SkiaGLRenderEngine() {
@@ -347,6 +375,11 @@ SkiaGLRenderEngine::~SkiaGLRenderEngine() {
     if (mProtectedGrContext) {
         mProtectedGrContext->flushAndSubmit(true);
         mProtectedGrContext->abandonContext();
+    }
+
+    // The Vulkan backend has no EGL display
+    if (mEGLDisplay == EGL_NO_DISPLAY) {
+        return;
     }
 
     if (mPlaceholderSurface != EGL_NO_SURFACE) {
@@ -516,7 +549,8 @@ void SkiaGLRenderEngine::mapExternalTextureBuffer(const sp<GraphicBuffer>& buffe
                                                   bool isRenderable) {
     // Only run this if RE is running on its own thread. This way the access to GL
     // operations is guaranteed to be happening on the same thread.
-    if (mRenderEngineType != RenderEngineType::SKIA_GL_THREADED) {
+    if (mRenderEngineType != RenderEngineType::SKIA_GL_THREADED &&
+        mRenderEngineType != RenderEngineType::SKIA_VK_THREADED) {
         return;
     }
     // We currently don't attempt to map a buffer if the buffer contains protected content
@@ -1434,15 +1468,19 @@ void SkiaGLRenderEngine::onActiveDisplaySizeChanged(ui::Size size) {
     }
 }
 
-void SkiaGLRenderEngine::dump(std::string& result) {
+void SkiaGLRenderEngine::appendBackendSpecificInfoToDump(std::string& result) {
     const gl::GLExtensions& extensions = gl::GLExtensions::getInstance();
 
-    StringAppendF(&result, "\n ------------RE-----------------\n");
     StringAppendF(&result, "EGL implementation : %s\n", extensions.getEGLVersion());
     StringAppendF(&result, "%s\n", extensions.getEGLExtensions());
     StringAppendF(&result, "GLES: %s, %s, %s\n", extensions.getVendor(), extensions.getRenderer(),
                   extensions.getVersion());
     StringAppendF(&result, "%s\n", extensions.getExtensions());
+}
+
+void SkiaGLRenderEngine::dump(std::string& result) {
+    StringAppendF(&result, "\n ------------RE-----------------\n");
+    appendBackendSpecificInfoToDump(result);
     StringAppendF(&result, "RenderEngine supports protected context: %d\n",
                   supportsProtectedContent());
     StringAppendF(&result, "RenderEngine is in protected context: %d\n", mInProtectedContext);

@@ -71,6 +71,22 @@ public:
     int reportShadersCompiled() override;
 
 protected:
+    // For the Vulkan backend, which creates its Skia contexts itself through
+    // initGrContexts() and overrides the backend specific functions below.
+    explicit SkiaGLRenderEngine(const RenderEngineCreationArgs& args);
+    GrContextOptions getGrContextOptions();
+    void initGrContexts(sk_sp<GrDirectContext> context, sk_sp<GrDirectContext> protectedContext);
+    GrDirectContext* getActiveGrContext() const;
+    // Returns a fence fd signalled once the work flushed so far completes.
+    virtual base::unique_fd flush();
+    // Makes the GPU wait for the fence, returns false to wait on the CPU instead.
+    virtual bool waitGpuFence(base::borrowed_fd fenceFd);
+    virtual void appendBackendSpecificInfoToDump(std::string& result);
+    bool isProtectedContextCreated() const { return mProtectedGrContext != nullptr; }
+    void setInProtectedContext(bool inProtectedContext) {
+        mInProtectedContext = inProtectedContext;
+    }
+
     void dump(std::string& result) override;
     size_t getMaxTextureSize() const override;
     size_t getMaxViewportDims() const override;
@@ -96,12 +112,9 @@ private:
     inline SkColor getSkColor(const vec4& color);
     inline SkM44 getSkM44(const mat4& matrix);
     inline SkPoint3 getSkPoint3(const vec3& vector);
-    inline GrDirectContext* getActiveGrContext() const;
 
-    base::unique_fd flush();
     // waitFence attempts to wait in the GPU, and if unable to waits on the CPU instead.
     void waitFence(base::borrowed_fd fenceFd);
-    bool waitGpuFence(base::borrowed_fd fenceFd);
 
     void initCanvas(SkCanvas* canvas, const DisplaySettings& display);
     void drawShadow(SkCanvas* canvas, const SkRRect& casterRRect,

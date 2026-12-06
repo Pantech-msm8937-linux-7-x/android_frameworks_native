@@ -22,9 +22,26 @@
 #include "threaded/RenderEngineThreaded.h"
 
 #include "skia/SkiaGLRenderEngine.h"
+#include "skia/SkiaVkRenderEngine.h"
 
 namespace android {
 namespace renderengine {
+
+// The arguments with another type, which the Skia engines check to know
+// whether they run on their own thread
+static RenderEngineCreationArgs withRenderEngineType(const RenderEngineCreationArgs& args,
+                                                     RenderEngine::RenderEngineType type) {
+    return RenderEngineCreationArgs::Builder()
+            .setPixelFormat(args.pixelFormat)
+            .setImageCacheSize(args.imageCacheSize)
+            .setUseColorManagerment(args.useColorManagement)
+            .setEnableProtectedContext(args.enableProtectedContext)
+            .setPrecacheToneMapperShaderOnly(args.precacheToneMapperShaderOnly)
+            .setSupportsBackgroundBlur(args.supportsBackgroundBlur)
+            .setContextPriority(args.contextPriority)
+            .setRenderEngineType(type)
+            .build();
+}
 
 std::unique_ptr<RenderEngine> RenderEngine::create(const RenderEngineCreationArgs& args) {
     RenderEngineType renderEngineType = args.renderEngineType;
@@ -44,6 +61,12 @@ std::unique_ptr<RenderEngine> RenderEngine::create(const RenderEngineCreationArg
     if (strcmp(prop, "skiaglthreaded") == 0) {
         renderEngineType = RenderEngineType::SKIA_GL_THREADED;
     }
+    if (strcmp(prop, "skiavk") == 0) {
+        renderEngineType = RenderEngineType::SKIA_VK;
+    }
+    if (strcmp(prop, "skiavkthreaded") == 0) {
+        renderEngineType = RenderEngineType::SKIA_VK_THREADED;
+    }
 
     switch (renderEngineType) {
         case RenderEngineType::THREADED:
@@ -54,6 +77,36 @@ std::unique_ptr<RenderEngine> RenderEngine::create(const RenderEngineCreationArg
         case RenderEngineType::SKIA_GL:
             ALOGD("RenderEngine with SkiaGL Backend");
             return renderengine::skia::SkiaGLRenderEngine::create(args);
+        case RenderEngineType::SKIA_VK:
+            ALOGD("RenderEngine with SkiaVk Backend");
+            if (auto engine = renderengine::skia::SkiaVkRenderEngine::create(args)) {
+                return engine;
+            }
+            ALOGW("Vulkan RenderEngine unavailable, falling back to SkiaGL");
+            return renderengine::skia::SkiaGLRenderEngine::create(
+                    withRenderEngineType(args, RenderEngineType::SKIA_GL));
+        case RenderEngineType::SKIA_VK_THREADED: {
+            // Check on this thread whether Vulkan can back the RenderEngine,
+            // the threaded one cannot fall back once its thread runs.
+            if (!renderengine::skia::SkiaVkRenderEngine::canSupport()) {
+                // Not through create(): it would read the property again
+                ALOGW("Vulkan RenderEngine unavailable, falling back to SkiaGL");
+                RenderEngineCreationArgs glArgs =
+                        withRenderEngineType(args, RenderEngineType::SKIA_GL_THREADED);
+                return renderengine::threaded::RenderEngineThreaded::create(
+                        [glArgs]() {
+                            return android::renderengine::skia::SkiaGLRenderEngine::create(glArgs);
+                        },
+                        RenderEngineType::SKIA_GL_THREADED);
+            }
+            RenderEngineCreationArgs skiaArgs = withRenderEngineType(args, renderEngineType);
+            ALOGD("Threaded RenderEngine with SkiaVk Backend");
+            return renderengine::threaded::RenderEngineThreaded::create(
+                    [skiaArgs]() {
+                        return android::renderengine::skia::SkiaVkRenderEngine::create(skiaArgs);
+                    },
+                    renderEngineType);
+        }
         case RenderEngineType::SKIA_GL_THREADED: {
             // These need to be recreated, since they are a constant reference, and we need to
             // let SkiaRE know that it's running as threaded, and all GL operation will happen on
